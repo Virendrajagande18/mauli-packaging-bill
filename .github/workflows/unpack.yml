@@ -1,0 +1,26 @@
+name: Unpack render package
+on:
+  workflow_dispatch:
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack zip to repo root
+        run: |
+          unzip -o mauli-packaging-bill-render.zip
+          shopt -s dotglob nullglob
+          mv render-deploy/* .
+          rmdir render-deploy
+          rm -f mauli-packaging-bill-render.zip
+          rm -rf .github
+          git status --short
+      - name: Commit unpacked files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Add full Mauli Packaging Bill app (Render deploy package)" || echo "nothing to commit"
+          git push
