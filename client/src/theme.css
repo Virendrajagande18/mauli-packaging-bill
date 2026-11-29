@@ -1,0 +1,98 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+}
+
+/* One simple theme only, like the paper bill: white page, black text.
+   No dark mode, no theme choices. */
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --text: #16130e;
+  --dim: #6f6a5e;
+  --border: #ddd8cc;
+  --accent: #14532d;
+  --radius: 12px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+/* Phone tap targets: at least 32px tall. */
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+}
+
+/* Printing: only the paper bill shows, at full A4 width, unscaled.
+   The bill itself is always black on white, in light and dark mode alike. */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+  body * {
+    visibility: hidden;
+  }
+  /* Collapse the app shell itself, so the hidden page layout cannot
+     paginate into a blank page after the bill. */
+  .hatch-space-root,
+  .hatch-space-root > div,
+  main {
+    min-height: 0 !important;
+    height: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .bill-print-zone,
+  .bill-print-zone * {
+    visibility: visible;
+  }
+  .bill-print-zone {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    border: none !important;
+    border-radius: 0 !important;
+    overflow: visible !important;
+  }
+  .bill-scale-outer {
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .bill-scale-inner {
+    transform: none !important;
+    width: 100% !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  /* Long bills: never split one table row across two printed pages. */
+  .bill-paper tr {
+    break-inside: avoid;
+  }
+}

@@ -1,0 +1,23 @@
+# Render deploy config — Mauli Packaging Bill, FULL application (not the demo).
+# Push this folder as its own GitHub repo, then on render.com:
+# New + -> Blueprint -> pick the repo. Render reads this file and deploys.
+#
+# OPTIONAL env vars (Render dashboard -> Environment). Without them the
+# app still runs fully, on a local SQLite file — but Render's free tier
+# wipes local files when the service redeploys, so bills would be lost.
+# For a test copy that KEEPS its bills, create a free Turso database
+# (turso.tech) for Mauli and set:
+#   TURSO_DATABASE_URL — libSQL URL, e.g. libsql://mauli-....turso.io
+#   TURSO_AUTH_TOKEN   — that database's auth token
+# This Mauli database is separate from the CEO panel's Turso database.
+services:
+  - type: web
+    name: mauli-packaging-bill
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
