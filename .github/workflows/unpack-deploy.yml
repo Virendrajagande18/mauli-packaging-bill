@@ -1,0 +1,44 @@
+name: Unpack deploy zip
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: List zip contents
+        run: |
+          ls -la
+          unzip -l mauli-packaging-bill-render.zip
+      - name: Unpack to repo root
+        run: |
+          set -e
+          rm -rf /tmp/unpack __MACOSX
+          mkdir -p /tmp/unpack
+          unzip -o mauli-packaging-bill-render.zip -d /tmp/unpack
+          if [ -d /tmp/unpack/render-deploy ]; then
+            cp -a /tmp/unpack/render-deploy/. .
+          elif [ -d /tmp/unpack/mauli-packaging-bill-render/render-deploy ]; then
+            cp -a /tmp/unpack/mauli-packaging-bill-render/render-deploy/. .
+          elif [ -d /tmp/unpack/mauli-packaging-bill-render ]; then
+            cp -a /tmp/unpack/mauli-packaging-bill-render/. .
+          else
+            cp -a /tmp/unpack/. .
+          fi
+          rm -rf render-deploy __MACOSX mauli-packaging-bill-render.zip
+          ls -la
+      - name: Commit unpacked files
+        run: |
+          git config user.name "Virendrajagande18"
+          git config user.email "virendrajagnade91@gmail.com"
+          rm -f .github/workflows/unpack-deploy.yml
+          git add -A
+          git status --short
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "Update Mauli Packaging Bill app from render package (Parts Bill update)"
+            git push
+          fi
