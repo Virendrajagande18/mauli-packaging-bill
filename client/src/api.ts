@@ -9,15 +9,18 @@ export interface ActionsShape {
   listSizes: { sizes: Size[] };
   saveSize: { size: Size };
   saveBill: { bill: Bill };
-  listBills: { bills: Array<Pick<Bill, "id" | "invoiceNo" | "invoiceDate" | "companyId" | "companyName" | "gstRateBps" | "state" | "subTotalPaise" | "taxPaise" | "grandTotalPaise">>; count: number };
+  listParts: { parts: Part[] };
+  savePart: { part: Part };
+  listBills: { bills: Array<Pick<Bill, "id" | "billType" | "invoiceNo" | "invoiceDate" | "companyId" | "companyName" | "gstRateBps" | "state" | "subTotalPaise" | "taxPaise" | "grandTotalPaise">>; count: number };
   getBill: { bill: Bill };
 }
 export type ApiResponse<_TApi, TName extends keyof ActionsShape> = ActionsShape[TName];
 
 // The method shapes the UI uses, mirroring server/src/actions.ts responses.
-export interface BillItem { l: string; w: string; h: string; hsn: string; qty: number; ratePaise: number }
+export interface BillItem { l: string; w: string; h: string; desc: string; hsn: string; qty: number; ratePaise: number }
+export interface Part { id: number; desc: string; hsn: string; ratePaise: number; uses: number }
 export interface Bill {
-  id: number; invoiceNo: number; invoiceDate: string; challanNo: string; challanDate: string;
+  id: number; billType: "PACKING" | "PARTS"; invoiceNo: number; invoiceDate: string; challanNo: string; challanDate: string;
   poNo: string; poDate: string; companyId: number | null; companyName: string; address: string;
   gstin: string; codeNo: string; panNo: string; phone: string; state: "MH" | "OTHER";
   gstRateBps: number; items: BillItem[]; forwardingPaise: number; subTotalPaise: number;
@@ -59,7 +62,10 @@ export const api = {
   deleteSize: (args: { id: number }) => call("deleteSize", args) as Promise<{ ok: true }>,
   saveBill: (args: Record<string, unknown>) => call("saveBill", args) as Promise<{ bill: Bill }>,
   listBills: (args: Record<string, unknown>) =>
-    call("listBills", args) as Promise<{ bills: Array<Pick<Bill, "id" | "invoiceNo" | "invoiceDate" | "companyId" | "companyName" | "gstRateBps" | "state" | "subTotalPaise" | "taxPaise" | "grandTotalPaise">>; count: number }>,
+    call("listBills", args) as Promise<{ bills: Array<Pick<Bill, "id" | "billType" | "invoiceNo" | "invoiceDate" | "companyId" | "companyName" | "gstRateBps" | "state" | "subTotalPaise" | "taxPaise" | "grandTotalPaise">>; count: number }>,
+  listParts: (args: Record<string, never>) => call("listParts", args) as Promise<{ parts: Part[] }>,
+  savePart: (args: Record<string, unknown>) => call("savePart", args) as Promise<{ part: Part }>,
+  deletePart: (args: { id: number }) => call("deletePart", args) as Promise<{ ok: true }>,
   getBill: (args: { id: number }) => call("getBill", args) as Promise<{ bill: Bill }>,
   deleteBill: (args: { id: number }) => call("deleteBill", args) as Promise<{ ok: true }>,
   getInsights: (args: { today: string; month: string }) => call("getInsights", args) as Promise<any>,

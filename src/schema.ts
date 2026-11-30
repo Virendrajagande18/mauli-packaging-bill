@@ -22,6 +22,12 @@ export const companies = sqliteTable("companies", {
 
 export const bills = sqliteTable("bills", {
   id: integer("id").primaryKey({ autoIncrement: true }),
+  // 'PACKING' = regular wooden packing bill (items are LxWxH sizes, HSN 4415,
+  // GST 5%). 'PARTS' = parts bill (items are free-text descriptions, HSN
+  // 39239090, GST 18%, bank details printed). Both share one invoice sequence.
+  billType: text("bill_type", { enum: ["PACKING", "PARTS"] })
+    .notNull()
+    .default("PACKING"),
   invoiceNo: integer("invoice_no").notNull(),
   // 'YYYY-MM-DD'
   invoiceDate: text("invoice_date").notNull(),
@@ -48,6 +54,18 @@ export const bills = sqliteTable("bills", {
   taxPaise: integer("tax_paise").notNull().default(0),
   grandTotalPaise: integer("grand_total_paise").notNull().default(0),
   createdAt: integer("created_at").notNull().default(0),
+  updatedAt: integer("updated_at").notNull().default(0),
+});
+
+// Saved descriptions for PARTS bills (e.g. the RIJ Engineering gears):
+// description + HSN + rate, picked with one tap so a parts bill needs
+// only the quantity typed. Seeded once with the Bill 70 gear list.
+export const parts = sqliteTable("parts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  desc: text("desc").notNull(),
+  hsn: text("hsn").notNull().default("39239090"),
+  ratePaise: integer("rate_paise").notNull().default(0),
+  uses: integer("uses").notNull().default(0),
   updatedAt: integer("updated_at").notNull().default(0),
 });
 

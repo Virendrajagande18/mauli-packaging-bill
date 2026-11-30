@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS companies (
 CREATE UNIQUE INDEX IF NOT EXISTS companies_name_unique ON companies (name COLLATE NOCASE);
 CREATE TABLE IF NOT EXISTS bills (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bill_type TEXT NOT NULL DEFAULT 'PACKING',
   invoice_no INTEGER NOT NULL, invoice_date TEXT NOT NULL,
   challan_no TEXT NOT NULL DEFAULT '', challan_date TEXT NOT NULL DEFAULT '',
   po_no TEXT NOT NULL DEFAULT '', po_date TEXT NOT NULL DEFAULT '',
@@ -59,6 +60,25 @@ CREATE TABLE IF NOT EXISTS sizes (
   updated_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS sizes_key_unique ON sizes (l, w, h, hsn);
+CREATE TABLE IF NOT EXISTS parts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  desc TEXT NOT NULL, hsn TEXT NOT NULL DEFAULT '39239090',
+  rate_paise INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO parts (desc, hsn, rate_paise, uses, updated_at) SELECT 'Gear Helical- Input 10564509 (PP Flc Box Input Gear Hd Project)', '39239090', 1568, 0, 0 WHERE NOT EXISTS (SELECT 1 FROM parts WHERE desc = 'Gear Helical- Input 10564509 (PP Flc Box Input Gear Hd Project)');
+INSERT INTO parts (desc, hsn, rate_paise, uses, updated_at) SELECT 'Gear Helical -Idler 10564505 (PP Flc Box Idler Gear Hd Project)', '39239090', 1279, 0, 0 WHERE NOT EXISTS (SELECT 1 FROM parts WHERE desc = 'Gear Helical -Idler 10564505 (PP Flc Box Idler Gear Hd Project)');
+INSERT INTO parts (desc, hsn, rate_paise, uses, updated_at) SELECT 'Gear Helical Output 10564507( PP Flc Box Output Gear HD Project)', '39239090', 1646, 0, 0 WHERE NOT EXISTS (SELECT 1 FROM parts WHERE desc = 'Gear Helical Output 10564507( PP Flc Box Output Gear HD Project)');
+INSERT INTO parts (desc, hsn, rate_paise, uses, updated_at) SELECT 'Helical Gear 10587971-065 (PP Flc Box Helical Jupiter', '39239090', 1125, 0, 0 WHERE NOT EXISTS (SELECT 1 FROM parts WHERE desc = 'Helical Gear 10587971-065 (PP Flc Box Helical Jupiter');
+INSERT INTO parts (desc, hsn, rate_paise, uses, updated_at) SELECT 'Lay Shaft 10587965- 065 (PP Flc Box L/SHAFT Jupiter)', '39239090', 1050, 0, 0 WHERE NOT EXISTS (SELECT 1 FROM parts WHERE desc = 'Lay Shaft 10587965- 065 (PP Flc Box L/SHAFT Jupiter)');
+INSERT INTO parts (desc, hsn, rate_paise, uses, updated_at) SELECT 'Ring gear 10588495-065 (PP Flc Box Ring gear Jupiter)', '39239090', 2962, 0, 0 WHERE NOT EXISTS (SELECT 1 FROM parts WHERE desc = 'Ring gear 10588495-065 (PP Flc Box Ring gear Jupiter)');
+INSERT INTO parts (desc, hsn, rate_paise, uses, updated_at) SELECT 'Input Shaft Blank 10587941 & 6351', '39239090', 937, 0, 0 WHERE NOT EXISTS (SELECT 1 FROM parts WHERE desc = 'Input Shaft Blank 10587941 & 6351');
+UPDATE parts SET desc = 'Gear Helical- Input 10564509 (PP Flc Box Input Gear Hd Project)' WHERE desc = 'Gear Helical- Input 10564509';
+UPDATE parts SET desc = 'Gear Helical -Idler 10564505 (PP Flc Box Idler Gear Hd Project)' WHERE desc = 'Gear Helical -Idler 10564505';
+UPDATE parts SET desc = 'Gear Helical Output 10564507( PP Flc Box Output Gear HD Project)' WHERE desc = 'Gear Helical Output 10564507';
+UPDATE parts SET desc = 'Helical Gear 10587971-065 (PP Flc Box Helical Jupiter' WHERE desc = 'Helical Gear 10587971-065';
+UPDATE parts SET desc = 'Lay Shaft 10587965- 065 (PP Flc Box L/SHAFT Jupiter)' WHERE desc = 'Helical Jupiter Lay Shaft 10587965-065';
+UPDATE parts SET desc = 'Ring gear 10588495-065 (PP Flc Box Ring gear Jupiter)' WHERE desc = 'Ring gear 10588495-065';
 CREATE TABLE IF NOT EXISTS settings (
   id INTEGER PRIMARY KEY,
   company_name TEXT NOT NULL, tagline TEXT NOT NULL, address_line TEXT NOT NULL,
@@ -83,12 +103,14 @@ if (TURSO_URL) {
   for (const stmt of CREATE_TABLES.split(";")) {
     if (stmt.trim()) await turso.execute(stmt);
   }
+  try { await turso.execute("ALTER TABLE bills ADD COLUMN bill_type TEXT NOT NULL DEFAULT 'PACKING'"); } catch { /* column already there */ }
   db = drizzleLibsql(turso, { schema });
   console.log("Database: Turso (bills survive restarts)");
 } else {
   mkdirSync("./data", { recursive: true });
   const sqlite = new Database("./data/mauli.db", { create: true });
   sqlite.exec(CREATE_TABLES);
+  try { sqlite.exec("ALTER TABLE bills ADD COLUMN bill_type TEXT NOT NULL DEFAULT 'PACKING'"); } catch { /* column already there */ }
   db = drizzleBun(sqlite, { schema });
   console.log("Database: local file ./data/mauli.db (set TURSO_DATABASE_URL on Render to keep bills across redeploys)");
 }

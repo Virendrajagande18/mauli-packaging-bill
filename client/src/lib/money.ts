@@ -16,10 +16,34 @@ export interface BillItemInput {
   l: string;
   w: string;
   h: string;
+  /** Free-text description (PARTS bills). Empty on packing bills. */
+  desc: string;
   hsn: string;
   qty: number;
   ratePaise: number;
 }
+
+// ---------------------------------------------------------------------------
+// The second bill type: PARTS bills (made rarely, e.g. Bill 70 for
+// RIJ Engineering). Free-text descriptions instead of LxWxH sizes, HSN
+// 39239090, GST 18%, and Mauli's bank details printed on the bill.
+// ---------------------------------------------------------------------------
+
+export type BillType = "PACKING" | "PARTS";
+
+export const PARTS_HSN = "39239090";
+export const PARTS_GST_BPS = 1800;
+export const PARTS_BANK_NAME = "Pavna Sahakari Bank Ltd, Pune Chimbali";
+export const PARTS_BANK_ACCOUNT = "010110200000569";
+export const PARTS_BANK_IFSC = "PSBL0000010";
+
+/** The bank block exactly as printed on paper Bill 70, in the totals
+    block beside SUB TOTAL (three lines, paper wording kept verbatim). */
+export const PARTS_BANK_LINES = [
+  `BANK DETAIL:- Current Account No:-${PARTS_BANK_ACCOUNT}`,
+  "Bank Name : Pavna sahakari bank Ltd Pune Chimbali Phata",
+  `IFSC CODE:- ${PARTS_BANK_IFSC}`,
+];
 
 export interface BillTotals {
   lines: { item: BillItemInput; amountPaise: number }[];
@@ -79,6 +103,17 @@ export function paiseToPlain(paise: number): string {
   return `${rs}.${String(ps).padStart(2, "0")}`;
 }
 
+/** Paise -> sheet-style decimal exactly as typed on paper Bill 70:
+    trailing zeros dropped — 2529900 -> "25299", 626850 -> "6268.5",
+    3625216 -> "36252.16", rate 1050 -> "10.5". Used only on PARTS bills,
+    whose paper original is a spreadsheet print with one AMOUNT column. */
+export function paiseToSheet(paise: number): string {
+  const { rs, ps } = splitPaise(paise);
+  if (ps === 0) return String(rs);
+  const frac = String(ps).padStart(2, "0").replace(/0+$/, "");
+  return `${rs}.${frac}`;
+}
+
 /** Paise -> Indian-grouped display for app screens (not the bill): "17,907.75". */
 export function paiseToDisplay(paise: number): string {
   const { rs, ps } = splitPaise(paise);
@@ -126,6 +161,14 @@ export function sizeLabel(item: { l: string; w: string; h: string }): string {
     .map((part) => part.trim())
     .filter((part) => part !== "")
     .join(" x ");
+}
+
+/** What the Description of Goods column shows for one item: the free-text
+    description when the item has one (PARTS bills), else the LxWxH size
+    (packing bills — unchanged). */
+export function itemLabel(item: { l: string; w: string; h: string; desc?: string }): string {
+  const desc = (item.desc ?? "").trim();
+  return desc !== "" ? desc : sizeLabel(item);
 }
 
 // ---------------------------------------------------------------------------

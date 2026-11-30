@@ -9,7 +9,9 @@ import {
 amountInWords,
 bpsToPercentLabel,
 formatBillDate,
-sizeLabel,
+itemLabel,
+paiseToSheet,
+PARTS_BANK_LINES,
 splitPaise,
 type BillTotals,
 } from "../lib/money";
@@ -143,7 +145,14 @@ export function BillPaper({
           </div>
         </div>
 
-        {/* Items + totals table */}
+        {/* Items + totals table. PARTS bills follow paper Bill 70 (a
+            spreadsheet print): one AMOUNT column in plain decimals, a
+            rule under every item row, the bank block beside SUB TOTAL
+            and no Rs-in-Words row. Packing bills keep the printed-form
+            table below, unchanged. */}
+        {bill.billType === "PARTS" ? (
+          <PartsTable totals={totals} totalRows={totalRows} />
+        ) : (
         <table className="w-full border-collapse text-[13px]" style={{ tableLayout: "fixed" }}>
           <colgroup>
             <col style={{ width: "3.3%" }} />
@@ -191,7 +200,7 @@ export function BillPaper({
                     {i + 1}
                   </td>
                   <td className="border-r border-black px-2 py-1 align-top">
-                    {sizeLabel(line.item)}
+                    {itemLabel(line.item)}
                   </td>
                   <td className="border-r border-black px-0.5 py-1 text-center align-top">
                     {line.item.hsn}
@@ -257,6 +266,7 @@ export function BillPaper({
             ))}
           </tbody>
         </table>
+        )}
 
         {/* Declaration / For — divider at 60.8%, aligned with the totals
             block above, as on the paper form */}
@@ -271,6 +281,106 @@ export function BillPaper({
         </div>
       </div>
     </div>
+  );
+}
+
+type TotalRow = { label: string; pct: string; paise: number | null; bold?: boolean };
+
+/** The goods + totals table for PARTS bills, drawn after paper Bill 70:
+    single AMOUNT (RS.) column, amounts in plain sheet decimals, every
+    item row ruled, bank block beside SUB TOTAL, a blank row where the
+    unused GST row sits, "-" for nil forwarding, no Rs-in-Words row. */
+function PartsTable({
+  totals,
+  totalRows,
+}: {
+  totals: BillTotals;
+  totalRows: TotalRow[];
+}) {
+  const amtCls = "px-1 py-1 text-right align-top";
+  return (
+    <table className="w-full border-collapse text-[13px]" style={{ tableLayout: "fixed" }}>
+      <colgroup>
+        <col style={{ width: "5%" }} />
+        <col style={{ width: "37%" }} />
+        <col style={{ width: "12%" }} />
+        <col style={{ width: "16%" }} />
+        <col style={{ width: "15%" }} />
+        <col style={{ width: "15%" }} />
+      </colgroup>
+      <thead>
+        <tr className="border-t border-black">
+          <th className="border-r border-black px-0.5 py-1 text-center align-middle text-[12px]">
+            Sr. No.
+          </th>
+          <th className="border-r border-black px-1 py-1 text-left align-middle">
+            Description of Goods
+          </th>
+          <th className="border-r border-black px-0.5 py-1 text-center align-middle text-[12px]">
+            HSN Code
+          </th>
+          <th className="border-r border-black px-0.5 py-1 text-center align-middle text-[12px]">
+            QTY. (Nos.)
+          </th>
+          <th className="border-r border-black px-1 py-1 text-center align-middle">RATE</th>
+          <th className="px-1 py-1 text-center align-middle">AMOUNT</th>
+        </tr>
+        <tr className="border-t border-black">
+          <th className="border-r border-black" />
+          <th className="border-r border-black" />
+          <th className="border-r border-black" />
+          <th className="border-r border-black" />
+          <th className="border-r border-black" />
+          <th className="px-1 py-0.5 text-left align-middle text-[12px]">RS.</th>
+        </tr>
+      </thead>
+      <tbody>
+        {totals.lines.map((line, i) => (
+          <tr key={i} className="border-t border-black">
+            <td className="border-r border-black px-1 py-1 text-right align-bottom">{i + 1}</td>
+            <td className="border-r border-black px-2 py-1 align-top">{itemLabel(line.item)}</td>
+            <td className="border-r border-black px-0.5 py-1 text-center align-bottom">
+              {line.item.hsn}
+            </td>
+            <td className="border-r border-black px-1 py-1 text-right align-top">
+              {line.item.qty}
+            </td>
+            <td className="border-r border-black px-1 py-1 text-right align-top">
+              {paiseToSheet(line.item.ratePaise)}
+            </td>
+            <td className={amtCls}>{paiseToSheet(line.amountPaise)}</td>
+          </tr>
+        ))}
+        {totalRows.map((row, i) => (
+          <tr key={row.label} className="border-t border-black">
+            {i === 0 && (
+              <td rowSpan={2} colSpan={3} className="border-r border-black px-1.5 py-1 align-top">
+                {PARTS_BANK_LINES.map((line) => (
+                  <div key={line} className="text-[11.5px] leading-snug">
+                    {line}
+                  </div>
+                ))}
+              </td>
+            )}
+            {i === 2 && <td rowSpan={5} colSpan={3} className="border-r border-black" />}
+            <td
+              colSpan={2}
+              className={`border-r border-black px-1.5 py-1 font-bold ${row.bold ? "text-[13.5px]" : ""}`}
+            >
+              {row.label}
+              {row.pct && <span> {row.pct.replace(" %", "%")}</span>}
+            </td>
+            <td className={`${amtCls} align-middle ${row.bold ? "font-bold" : ""}`}>
+              {row.paise !== null
+                ? paiseToSheet(row.paise)
+                : row.label === "Forwarding Charges"
+                  ? "-"
+                  : ""}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

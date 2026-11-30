@@ -5,6 +5,12 @@ Companies, Sizes, Insights (Money), Settings — with its own real
 database. It is NOT the demo: the demo was one static page showing
 Sample Bill 29 and saved nothing. This app saves real bills.
 
+Both bill types are included: the regular Wooden Packing Bill (size
+boxes, HSN 4415, GST 5%) and the Parts Bill (free-text descriptions,
+HSN 39239090, GST 18%, bank details in the totals block, printed in
+the Bill 70 sheet layout). The 7 Bill 70 gear descriptions are seeded
+into the parts list verbatim, ready to pick with one tap.
+
 Same code as the Muse app: the React client in `client/` and the
 actions in `src/actions.ts` are copies of the live app's, with only the
 host glue changed (plain fetch instead of the Muse SDK, and a local

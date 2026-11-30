@@ -13,9 +13,12 @@ computeTotals,
 paiseToDisplay,
 parsePercentToBps,
 parseRupeesToPaise,
+PARTS_GST_BPS,
+PARTS_HSN,
 sizeLabel,
 todayIso,
 type BillItemInput,
+type BillType,
 } from "../lib/money";
 import { ScaledBillPaper } from "./BillPaper";
 import { SAVE_SLOW_MSG, withTimeout } from "../lib/timeout";
@@ -24,6 +27,7 @@ const FIELDS = actionFields<typeof Actions>();
 
 type Company = ApiResponse<typeof api, "listCompanies">["companies"][number];
 type SizeRow = ApiResponse<typeof api, "listSizes">["sizes"][number];
+type PartRow = ApiResponse<typeof api, "listParts">["parts"][number];
 type Settings = ApiResponse<typeof api, "getSettings">["settings"];
 type SavedBill = ApiResponse<typeof api, "saveBill">["bill"];
 
@@ -31,6 +35,7 @@ export interface DraftItem {
   l: string;
   w: string;
   h: string;
+  desc: string;
   hsn: string;
   qtyText: string;
   rateText: string;
@@ -38,6 +43,7 @@ export interface DraftItem {
 
 export interface BillDraft {
   id?: number;
+  billType: BillType;
   invoiceNo: number;
   invoiceDate: string;
   challanNo: string;
@@ -57,8 +63,16 @@ export interface BillDraft {
   forwardingText: string;
 }
 
+function rateTextOf(ratePaise: number): string {
+  if (ratePaise <= 0) return "";
+  return ratePaise % 100 === 0 ? String(ratePaise / 100) : (ratePaise / 100).toFixed(2);
+}
+
 export function emptyDraft(settings: Settings, company?: Company): BillDraft {
   return {
+    // A new bill is the regular wooden packing bill unless the user
+    // picks the Parts Bill type — the parts bill is the rare one.
+    billType: "PACKING",
     invoiceNo: settings.nextInvoiceNo,
     invoiceDate: todayIso(),
     challanNo: "",
@@ -74,7 +88,7 @@ export function emptyDraft(settings: Settings, company?: Company): BillDraft {
     phone: company?.phone ?? "",
     state: company?.state ?? "MH",
     gstRateBps: company?.gstRateBps ?? settings.defaultGstRateBps,
-    items: [{ l: "", w: "", h: "", hsn: settings.defaultHsn, qtyText: "", rateText: "" }],
+    items: [{ l: "", w: "", h: "", desc: "", hsn: settings.defaultHsn, qtyText: "", rateText: "" }],
     forwardingText: "",
   };
 }
@@ -82,6 +96,7 @@ export function emptyDraft(settings: Settings, company?: Company): BillDraft {
 export function draftFromBill(bill: SavedBill): BillDraft {
   return {
     id: bill.id,
+    billType: bill.billType,
     invoiceNo: bill.invoiceNo,
     invoiceDate: bill.invoiceDate,
     challanNo: bill.challanNo,
@@ -103,11 +118,12 @@ export function draftFromBill(bill: SavedBill): BillDraft {
             l: i.l,
             w: i.w,
             h: i.h,
+            desc: i.desc,
             hsn: i.hsn,
             qtyText: String(i.qty),
-            rateText: i.ratePaise % 100 === 0 ? String(i.ratePaise / 100) : (i.ratePaise / 100).toFixed(2),
+            rateText: rateTextOf(i.ratePaise),
           }))
-        : [{ l: "", w: "", h: "", hsn: "4415", qtyText: "", rateText: "" }],
+        : [{ l: "", w: "", h: "", desc: "", hsn: "4415", qtyText: "", rateText: "" }],
     forwardingText:
       bill.forwardingPaise > 0
         ? bill.forwardingPaise % 100 === 0
@@ -122,6 +138,7 @@ function draftItems(draft: BillDraft): BillItemInput[] {
     l: i.l.trim(),
     w: i.w.trim(),
     h: i.h.trim(),
+    desc: i.desc.trim(),
     hsn: i.hsn.trim(),
     qty: Math.max(0, Math.floor(Number(i.qtyText) || 0)),
     ratePaise: parseRupeesToPaise(i.rateText) ?? 0,
@@ -169,6 +186,7 @@ export function BillEditor({
   settings,
   companies,
   sizes,
+  parts,
   onSaved,
   onCancel,
 }: {
@@ -176,6 +194,7 @@ export function BillEditor({
   settings: Settings;
   companies: Company[];
   sizes: SizeRow[];
+  parts: PartRow[];
   onSaved: (bill: SavedBill) => void;
   onCancel?: () => void;
 }) {
@@ -184,7 +203,17 @@ export function BillEditor({
   const [saveError, setSaveError] = useState("");
   const [showNameList, setShowNameList] = useState(false);
   const [activeSizeRow, setActiveSizeRow] = useState<number | null>(null);
+  const [activePartRow, setActivePartRow] = useState<number | null>(null);
   const [customGst, setCustomGst] = useState("");
+  // Saved-descriptions manager (PARTS bills): add / edit / delete the
+  // permanent descriptions themselves. Nothing is locked.
+  const [partForm, setPartForm] = useState<{ id?: number; desc: string; hsn: string; rateText: string }>({
+    desc: "",
+    hsn: PARTS_HSN,
+    rateText: "",
+  });
+  const [partFormError, setPartFormError] = useState("");
+  const [confirmDeletePartId, setConfirmDeletePartId] = useState<number | null>(null);
   const queryClient = useQueryClient();
   const nameInputRef = useRef<HTMLInputElement>(null);
   // Hard lock against double-taps: set before the save starts, released
@@ -208,6 +237,7 @@ export function BillEditor({
         () =>
           api.saveBill({
             id: draft.id,
+            billType: draft.billType,
             invoiceNo: draft.invoiceNo,
             invoiceDate: draft.invoiceDate,
             challanNo: draft.challanNo.trim(),
@@ -274,7 +304,10 @@ export function BillEditor({
       panNo: c.panNo,
       phone: c.phone,
       state: c.state,
-      gstRateBps: c.gstRateBps,
+      // The two bill types never mix: a Parts Bill keeps its 18% GST
+      // even when the picked company's remembered rate is the packing
+      // bill's 5% (and the user can still change it by hand after).
+      gstRateBps: draft.billType === "PARTS" ? PARTS_GST_BPS : c.gstRateBps,
     });
     setShowNameList(false);
     setNameError("");
@@ -323,10 +356,121 @@ export function BillEditor({
       items: d.items.map((it, i) => (i === idx ? { ...it, ...patch } : it)),
     }));
 
+  // Switching the bill type sets that type's defaults: Parts Bill =
+  // GST 18% and HSN 39239090; Wooden Packing Bill = the normal GST and
+  // HSN from Settings. An HSN the user typed themselves is kept.
+  const setBillType = (t: BillType) => {
+    setDraft((d) => ({
+      ...d,
+      billType: t,
+      gstRateBps: t === "PARTS" ? PARTS_GST_BPS : settings.defaultGstRateBps,
+      items: d.items.map((it) => ({
+        ...it,
+        hsn:
+          it.hsn.trim() === "" || it.hsn === (t === "PARTS" ? settings.defaultHsn : PARTS_HSN)
+            ? t === "PARTS"
+              ? PARTS_HSN
+              : settings.defaultHsn
+            : it.hsn,
+      })),
+    }));
+  };
+
+  const partMatches = (row: DraftItem): PartRow[] => {
+    const q = row.desc.trim().toLowerCase();
+    const list = q
+      ? parts.filter((p) => p.desc.toLowerCase().includes(q))
+      : parts;
+    return list.slice(0, 8);
+  };
+
+  const applyPart = (rowIdx: number, p: PartRow) => {
+    setDraft((d) => ({
+      ...d,
+      items: d.items.map((it, i) =>
+        i === rowIdx
+          ? {
+              ...it,
+              desc: p.desc,
+              hsn: p.hsn,
+              rateText: p.ratePaise > 0 ? rateTextOf(p.ratePaise) : it.rateText,
+            }
+          : it,
+      ),
+    }));
+    setActivePartRow(null);
+  };
+
+  const savePart = useMutation({
+    mutationFn: async () =>
+      await withTimeout(
+        () =>
+          api.savePart({
+            id: partForm.id,
+            desc: partForm.desc.trim(),
+            hsn: partForm.hsn.trim() || PARTS_HSN,
+            ratePaise: parseRupeesToPaise(partForm.rateText) ?? 0,
+          }),
+        30_000,
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["parts"] });
+      setPartForm({ desc: "", hsn: PARTS_HSN, rateText: "" });
+      setPartFormError("");
+    },
+    onError: (error) => {
+      setPartFormError(error instanceof Error ? error.message : "Could not save. Please try again.");
+    },
+  });
+
+  const deletePart = useMutation({
+    mutationFn: async (id: number) => await withTimeout(() => api.deletePart({ id }), 30_000),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["parts"] });
+      setConfirmDeletePartId(null);
+      setPartFormError("");
+    },
+    onError: (error) => {
+      setConfirmDeletePartId(null);
+      setPartFormError(error instanceof Error ? error.message : "Could not delete. Please try again.");
+    },
+  });
+
+  const trySavePart = () => {
+    if (savePart.isPending) return;
+    if (!partForm.desc.trim()) {
+      setPartFormError("Please type the description.");
+      return;
+    }
+    setPartFormError("");
+    savePart.mutate();
+  };
+
   const isCustomGst = draft.gstRateBps !== 500 && draft.gstRateBps !== 1800;
 
   return (
     <div>
+      {/* Bill type: the regular wooden packing bill is the default; the
+          Parts Bill is picked only when needed. Both share one bill
+          number sequence. */}
+      <div className="mb-4">
+        <span className={labelCls}>Bill type</span>
+        <Toggle
+          ariaLabel="Bill type"
+          value={draft.billType}
+          onChange={setBillType}
+          options={[
+            { value: "PACKING", label: "Wooden Packing Bill" },
+            { value: "PARTS", label: "Parts Bill · GST 18%" },
+          ]}
+        />
+        {draft.billType === "PARTS" && (
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            Tap a saved description — HSN and rate fill in. Type only the quantity.
+          </p>
+        )}
+      </div>
+
       {/* Bill number + date */}
       <div className="grid grid-cols-2 gap-3">
         <div>
@@ -561,6 +705,7 @@ export function BillEditor({
           const ratePaise = parseRupeesToPaise(item.rateText) ?? 0;
           const amount = qty * ratePaise;
           const matches = activeSizeRow === idx ? sizeMatches(item) : [];
+          const partMatchesForRow = activePartRow === idx ? partMatches(item) : [];
           return (
             <div key={idx} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
               <div className="flex items-center justify-between">
@@ -579,6 +724,44 @@ export function BillEditor({
                 )}
               </div>
 
+              {draft.billType === "PARTS" ? (
+                <div className="relative">
+                  <label className={labelCls} htmlFor={`desc-${idx}`}>Description</label>
+                  <input
+                    id={`desc-${idx}`}
+                    {...FIELDS.saveBill.items.desc}
+                    className={inputCls}
+                    placeholder="Tap a saved description, or type a new one"
+                    autoComplete="off"
+                    value={item.desc}
+                    onFocus={() => setActivePartRow(idx)}
+                    onBlur={() => window.setTimeout(() => setActivePartRow(null), 150)}
+                    onChange={(e) => setItem(idx, { desc: e.target.value })}
+                  />
+                  {partMatchesForRow.length > 0 && (
+                    <ul className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)] shadow-lg">
+                      {partMatchesForRow.map((p) => (
+                        <li key={p.id}>
+                          <button
+                            type="button"
+                            className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left text-base text-[var(--text)] active:bg-[var(--bg)]"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              applyPart(idx, p);
+                            }}
+                          >
+                            <span>{p.desc}</span>
+                            <span className="shrink-0 text-sm text-[var(--dim)]">
+                              HSN {p.hsn} · ₹{paiseToDisplay(p.ratePaise)}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : (
+                <>
               <span className={labelCls}>Size (Length x Width x Height)</span>
               <div className="relative">
                 <div className="flex items-center gap-1.5">
@@ -638,6 +821,8 @@ export function BillEditor({
                   </ul>
                 )}
               </div>
+                </>
+              )}
 
               <div className="mt-3 grid grid-cols-3 gap-2">
                 <div>
@@ -689,13 +874,150 @@ export function BillEditor({
             ...d,
             items: [
               ...d.items,
-              { l: "", w: "", h: "", hsn: settings.defaultHsn, qtyText: "", rateText: "" },
+              {
+                l: "",
+                w: "",
+                h: "",
+                desc: "",
+                hsn: draft.billType === "PARTS" ? PARTS_HSN : settings.defaultHsn,
+                qtyText: "",
+                rateText: "",
+              },
             ],
           }))
         }
       >
         + Add one more item
       </button>
+
+      {/* Saved descriptions manager (PARTS bills only): the permanent
+          list itself can be added to, edited and deleted here — the
+          saved rate or description changes whenever the user changes it. */}
+      {draft.billType === "PARTS" && (
+        <details className="mt-4">
+          <summary className="min-h-11 cursor-pointer py-2 text-base font-medium text-[var(--accent)]">
+            Saved descriptions — add / edit / delete
+          </summary>
+          <div className="pt-1">
+            <ul className="divide-y divide-[var(--border)]">
+              {parts.map((p) => (
+                <li key={p.id} className="flex min-h-12 items-center justify-between gap-2 py-1.5">
+                  <span className="text-base text-[var(--text)]">
+                    {p.desc}
+                    <span className="block text-sm text-[var(--dim)]">
+                      HSN {p.hsn} · Rate ₹{paiseToDisplay(p.ratePaise)}
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 gap-1">
+                    <button
+                      type="button"
+                      className="min-h-9 px-2 text-base font-medium text-[var(--accent)]"
+                      onClick={() => {
+                        setPartForm({
+                          id: p.id,
+                          desc: p.desc,
+                          hsn: p.hsn,
+                          rateText: rateTextOf(p.ratePaise),
+                        });
+                        setPartFormError("");
+                        setConfirmDeletePartId(null);
+                      }}
+                    >
+                      Edit
+                    </button>
+                    {confirmDeletePartId === p.id ? (
+                      <button
+                        type="button"
+                        disabled={deletePart.isPending}
+                        className="min-h-9 px-2 text-base font-semibold text-red-600 disabled:opacity-60"
+                        onClick={() => deletePart.mutate(p.id)}
+                      >
+                        Tap again to delete
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="min-h-9 px-2 text-base font-medium text-red-600"
+                        onClick={() => setConfirmDeletePartId(p.id)}
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {parts.length === 0 && (
+              <p className="py-2 text-sm text-[var(--dim)]">No saved descriptions yet — add the first one below.</p>
+            )}
+            <div className="mt-2 rounded-xl border border-[var(--border)] p-3">
+              <span className="text-base font-semibold text-[var(--text)]">
+                {partForm.id ? "Edit saved description" : "Add a saved description"}
+              </span>
+              <div className="mt-2">
+                <label className={labelCls} htmlFor="part-form-desc">Description</label>
+                <input
+                  id="part-form-desc"
+                  {...FIELDS.savePart.desc}
+                  className={inputCls}
+                  autoComplete="off"
+                  value={partForm.desc}
+                  onChange={(e) => setPartForm((f) => ({ ...f, desc: e.target.value }))}
+                />
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <div>
+                  <label className={labelCls} htmlFor="part-form-hsn">HSN</label>
+                  <input
+                    id="part-form-hsn"
+                    {...FIELDS.savePart.hsn}
+                    className={inputCls}
+                    inputMode="numeric"
+                    value={partForm.hsn}
+                    onChange={(e) => setPartForm((f) => ({ ...f, hsn: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls} htmlFor="part-form-rate">Rate ₹</label>
+                  <input
+                    id="part-form-rate"
+                    className={inputCls}
+                    inputMode="decimal"
+                    placeholder="15.68"
+                    value={partForm.rateText}
+                    onChange={(e) => setPartForm((f) => ({ ...f, rateText: e.target.value }))}
+                  />
+                </div>
+              </div>
+              {partFormError && (
+                <p className="mt-2 text-sm font-medium text-red-600">{partFormError}</p>
+              )}
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  disabled={savePart.isPending}
+                  className="min-h-11 flex-1 rounded-lg bg-[var(--accent)] px-3 py-2 text-base font-semibold text-white disabled:opacity-60"
+                  onClick={trySavePart}
+                >
+                  {savePart.isPending ? "Saving…" : partForm.id ? "Save changes" : "Add description"}
+                </button>
+                {partForm.id && (
+                  <button
+                    type="button"
+                    className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-base font-semibold text-[var(--text)]"
+                    onClick={() => {
+                      setPartForm({ desc: "", hsn: PARTS_HSN, rateText: "" });
+                      setPartFormError("");
+                    }}
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </details>
+      )}
 
       {/* Forwarding + totals */}
       <div className="mt-4">
@@ -750,6 +1072,7 @@ export function BillEditor({
         <ScaledBillPaper
           settings={settings}
           bill={{
+            billType: draft.billType,
             invoiceNo: draft.invoiceNo,
             invoiceDate: draft.invoiceDate,
             challanNo: draft.challanNo,

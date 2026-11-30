@@ -47,6 +47,7 @@ function totalsOf(bill: SavedBill): BillTotals {
 
 function pdfBillOf(bill: SavedBill): PdfBill {
   return {
+    billType: bill.billType,
     invoiceNo: bill.invoiceNo,
     invoiceDate: bill.invoiceDate,
     challanNo: bill.challanNo,
@@ -438,6 +439,7 @@ function BillsScreen({
                   Bill No. {b.invoiceNo} · {b.companyName}
                 </span>
                 <span className="block text-sm text-[var(--dim)]">
+                  {b.billType === "PARTS" ? "Parts bill · " : ""}
                   {formatBillDate(b.invoiceDate)} · GST {bpsToPercentLabel(b.gstRateBps)}%
                   {b.state === "OTHER" ? " (IGST)" : ""}
                 </span>
@@ -483,10 +485,15 @@ export function App() {
     queryKey: ["sizes"],
     queryFn: () => withTimeout(() => api.listSizes({}), 30_000),
   });
+  const partsQuery = useQuery({
+    queryKey: ["parts"],
+    queryFn: () => withTimeout(() => api.listParts({}), 30_000),
+  });
 
   const settings = settingsQuery.data?.settings;
   const companies = companiesQuery.data?.companies ?? [];
   const sizes = sizesQuery.data?.sizes ?? [];
+  const parts = partsQuery.data?.parts ?? [];
 
   const startNewBill = (company?: Company) => {
     setPresetCompany(company);
@@ -533,6 +540,7 @@ export function App() {
               settings={settings}
               companies={companies}
               sizes={sizes}
+              parts={parts}
               onCancel={() => {
                 setViewBillId(editingBill.id);
                 setEditingBill(null);
@@ -574,6 +582,7 @@ export function App() {
                   settings={settings}
                   companies={companies}
                   sizes={sizes}
+                  parts={parts}
                   onSaved={(bill) => {
                     setJustSaved(true);
                     setViewBillId(bill.id);

@@ -20,6 +20,10 @@ const billItemSchema = z.object({
   l: z.string().max(12),
   w: z.string().max(12),
   h: z.string().max(12),
+  // Free-text description, used on PARTS bills ("Gear Helical- Input …").
+  // Packing bills leave it empty and print the LxWxH size instead. Old
+  // saved bills and old backups have no desc — default it to "".
+  desc: z.string().max(300).default(""),
   hsn: z.string().max(12),
   qty: z.number().int().min(0).max(1000000),
   ratePaise: z.number().int().min(0).max(100000000),
@@ -39,6 +43,9 @@ const companySchema = z.object({
 
 const billSchema = z.object({
   id: z.number(),
+  // Backups made before the parts bill existed have no billType — they
+  // are all packing bills, so default instead of refusing the restore.
+  billType: z.enum(["PACKING", "PARTS"]).default("PACKING"),
   invoiceNo: z.number(),
   invoiceDate: z.string(),
   challanNo: z.string(),
@@ -68,6 +75,7 @@ const billSchema = z.object({
 
 const billSummarySchema = z.object({
   id: z.number(),
+  billType: z.enum(["PACKING", "PARTS"]),
   invoiceNo: z.number(),
   invoiceDate: z.string(),
   companyId: z.number().nullable(),
@@ -110,6 +118,26 @@ const sizeSchema = z.object({
   uses: z.number(),
 });
 
+const partSchema = z.object({
+  id: z.number(),
+  desc: z.string(),
+  hsn: z.string(),
+  ratePaise: z.number(),
+  uses: z.number(),
+});
+
+type PartRow = typeof schema.parts.$inferSelect;
+
+function rowToPart(row: PartRow): z.infer<typeof partSchema> {
+  return {
+    id: row.id,
+    desc: row.desc,
+    hsn: row.hsn,
+    ratePaise: row.ratePaise,
+    uses: row.uses,
+  };
+}
+
 const okResponse = z.object({ ok: z.literal(true) });
 
 type BillRow = typeof schema.bills.$inferSelect;
@@ -125,6 +153,7 @@ function rowToBill(row: BillRow): z.infer<typeof billSchema> {
   }
   return {
     id: row.id,
+    billType: row.billType,
     invoiceNo: row.invoiceNo,
     invoiceDate: row.invoiceDate,
     challanNo: row.challanNo,
@@ -524,11 +553,85 @@ export const Actions = {
     },
   }),
 
+  listParts: defineAction({
+    description:
+      "Lists the saved PARTS-bill descriptions (description, HSN, rate), most used first, for one-tap picking on a parts bill.",
+    request: z.object({}),
+    response: z.object({ parts: z.array(partSchema) }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.parts)
+        .orderBy(desc(schema.parts.uses), desc(schema.parts.updatedAt))
+        .limit(500);
+      return { parts: rows.map(rowToPart) };
+    },
+  }),
+
+  savePart: defineAction({
+    description:
+      "Adds a new saved PARTS description or saves edits to one (description, HSN, rate). Nothing is locked: the saved rate or description can be changed whenever it changes.",
+    request: z.object({
+      id: z.number().int().positive().optional(),
+      desc: z.string().trim().min(1, "Description is needed").max(300),
+      hsn: z.string().trim().max(12).default("39239090"),
+      ratePaise: z.number().int().min(0).max(100000000).default(0),
+    }),
+    response: z.object({ part: partSchema }),
+    async handler(ctx, args): Promise<{ part: z.infer<typeof partSchema> }> {
+      const db = ctx.db<typeof schema>();
+      const now = Date.now();
+      const all = await db.select().from(schema.parts);
+      const clash = all.find(
+        (p) => p.desc.toLowerCase() === args.desc.toLowerCase() && p.id !== args.id,
+      );
+      if (clash) {
+        throw new Error("This description is already saved. Edit that one instead.");
+      }
+      if (args.id) {
+        const existing = all.find((p) => p.id === args.id);
+        if (!existing) throw new Error("This description is not saved anymore.");
+        await db
+          .update(schema.parts)
+          .set({ desc: args.desc, hsn: args.hsn, ratePaise: args.ratePaise, updatedAt: now })
+          .where(eq(schema.parts.id, args.id));
+        ctx.invalidateQueries();
+        return {
+          part: { id: args.id, desc: args.desc, hsn: args.hsn, ratePaise: args.ratePaise, uses: existing.uses },
+        };
+      }
+      const inserted = await db
+        .insert(schema.parts)
+        .values({ desc: args.desc, hsn: args.hsn, ratePaise: args.ratePaise, uses: 0, updatedAt: now })
+        .returning({ id: schema.parts.id });
+      const row = inserted[0];
+      if (!row) throw new Error("Could not save the description. Please try again.");
+      ctx.invalidateQueries();
+      return {
+        part: { id: row.id, desc: args.desc, hsn: args.hsn, ratePaise: args.ratePaise, uses: 0 },
+      };
+    },
+  }),
+
+  deletePart: defineAction({
+    description: "Deletes one saved PARTS description. Bills already made with it are not changed.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.parts).where(eq(schema.parts.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
   saveBill: defineAction({
     description:
       "Saves a bill (new or edited). Totals are recomputed exactly on the server; the company and sizes on the bill are remembered for next time.",
     request: z.object({
       id: z.number().int().positive().optional(),
+      billType: z.enum(["PACKING", "PARTS"]).default("PACKING"),
       invoiceNo: z.number().int().min(1).max(999999999),
       invoiceDate: z
         .string()
@@ -604,9 +707,10 @@ export const Actions = {
 
       // Remember each size + HSN + rate used on this bill. The sizes are
       // loaded once and matched in memory — one read per bill save, not
-      // one read per item on the bill.
-      const allSizes = await db.select().from(schema.sizes);
-      for (const item of totals.valid) {
+      // one read per item on the bill. PARTS bills have descriptions, not
+      // sizes, so they never touch the sizes list.
+      const allSizes = args.billType === "PACKING" ? await db.select().from(schema.sizes) : [];
+      for (const item of args.billType === "PACKING" ? totals.valid : []) {
         const match = allSizes.find(
           (s) => s.l === item.l && s.w === item.w && s.h === item.h && s.hsn === item.hsn,
         );
@@ -646,7 +750,59 @@ export const Actions = {
         }
       }
 
+      // Remember each description used on a PARTS bill, the same way
+      // sizes are remembered on packing bills: a description typed once
+      // is saved for one-tap picking next time, and its saved rate and
+      // HSN follow what was last used. Nothing is locked.
+      if (args.billType === "PARTS") {
+        const allParts = await db.select().from(schema.parts);
+        for (const item of totals.valid) {
+          const desc = item.desc.trim();
+          if (!desc) continue;
+          const match = allParts.find(
+            (p) => p.desc.toLowerCase() === desc.toLowerCase(),
+          );
+          if (match) {
+            match.ratePaise = item.ratePaise;
+            match.hsn = item.hsn || match.hsn;
+            match.uses += 1;
+            await db
+              .update(schema.parts)
+              .set({
+                ratePaise: item.ratePaise,
+                hsn: match.hsn,
+                uses: match.uses,
+                updatedAt: now,
+              })
+              .where(eq(schema.parts.id, match.id));
+          } else {
+            const inserted = await db
+              .insert(schema.parts)
+              .values({
+                desc,
+                hsn: item.hsn || "39239090",
+                ratePaise: item.ratePaise,
+                uses: 1,
+                updatedAt: now,
+              })
+              .returning({ id: schema.parts.id });
+            const newId = inserted[0]?.id;
+            if (newId) {
+              allParts.push({
+                id: newId,
+                desc,
+                hsn: item.hsn || "39239090",
+                ratePaise: item.ratePaise,
+                uses: 1,
+                updatedAt: now,
+              });
+            }
+          }
+        }
+      }
+
       const billValues = {
+        billType: args.billType,
         invoiceNo: args.invoiceNo,
         invoiceDate: args.invoiceDate,
         challanNo: args.challanNo,
@@ -760,6 +916,7 @@ export const Actions = {
       const rows = await db
         .select({
           id: schema.bills.id,
+          billType: schema.bills.billType,
           invoiceNo: schema.bills.invoiceNo,
           invoiceDate: schema.bills.invoiceDate,
           companyId: schema.bills.companyId,
@@ -1038,6 +1195,7 @@ export const Actions = {
         .from(schema.companies)
         .orderBy(asc(schema.companies.name));
       const sizeRows = await db.select().from(schema.sizes);
+      const partRows = await db.select().from(schema.parts);
 
       const payload = {
         app: "mauli-packaging-bill",
@@ -1054,6 +1212,7 @@ export const Actions = {
           ratePaise: r.ratePaise,
           uses: r.uses,
         })),
+        parts: partRows.map(rowToPart),
         bills: billRows.map(rowToBill),
       };
 
@@ -1167,6 +1326,9 @@ export const Actions = {
         }),
         companies: z.array(companySchema),
         sizes: z.array(sizeSchema),
+        // Backups made before the parts catalog existed have no parts;
+        // default to empty instead of refusing the restore.
+        parts: z.array(partSchema).default([]),
         bills: z.array(billSchema),
       });
       const parsed = payloadSchema.safeParse(raw);
@@ -1198,6 +1360,13 @@ export const Actions = {
         }
         sizeIds.add(s.id);
       }
+      const partIds = new Set<number>();
+      for (const p of payload.parts) {
+        if (partIds.has(p.id)) {
+          throw new Error("That backup has duplicate descriptions inside it. Nothing was changed.");
+        }
+        partIds.add(p.id);
+      }
 
       // ---- Replace everything in one atomic batch. ----
       const current = await loadSettings(ctx);
@@ -1205,6 +1374,7 @@ export const Actions = {
         db.delete(schema.bills),
         db.delete(schema.companies),
         db.delete(schema.sizes),
+        db.delete(schema.parts),
       ];
       for (const c of payload.companies) {
         statements.push(
@@ -1237,12 +1407,25 @@ export const Actions = {
           }),
         );
       }
+      for (const p of payload.parts) {
+        statements.push(
+          db.insert(schema.parts).values({
+            id: p.id,
+            desc: p.desc,
+            hsn: p.hsn,
+            ratePaise: p.ratePaise,
+            uses: p.uses,
+            updatedAt: 0,
+          }),
+        );
+      }
       let grandTotalPaise = 0;
       for (const b of payload.bills) {
         grandTotalPaise += b.grandTotalPaise;
         statements.push(
           db.insert(schema.bills).values({
             id: b.id,
+            billType: b.billType,
             invoiceNo: b.invoiceNo,
             invoiceDate: b.invoiceDate,
             challanNo: b.challanNo,

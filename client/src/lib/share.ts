@@ -376,8 +376,11 @@ export function billChatText(
   // whole message within a safe length — list as many items as fit and
   // say plainly that the rest are in the PDF. Totals are always complete.
   const itemLines = totals.lines.map(({ item, amountPaise }, i) => {
-    const size = sizeLabel(item);
-    return `${i + 1}. Wooden Packing Case${size ? ` ${size}` : ""} — ${item.qty} Nos. × ₹${paiseToDisplay(item.ratePaise)} = ₹${paiseToDisplay(amountPaise)}`;
+    const desc = item.desc.trim();
+    const name = desc
+      ? desc
+      : `Wooden Packing Case${sizeLabel(item) ? ` ${sizeLabel(item)}` : ""}`;
+    return `${i + 1}. ${name} — ${item.qty} Nos. × ₹${paiseToDisplay(item.ratePaise)} = ₹${paiseToDisplay(amountPaise)}`;
   });
   const MAX_TEXT = 3000;
   let shown = itemLines.length;

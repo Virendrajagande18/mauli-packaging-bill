@@ -18,9 +18,12 @@ import {
 amountInWords,
 bpsToPercentLabel,
 formatBillDate,
-sizeLabel,
+itemLabel,
+paiseToSheet,
+PARTS_BANK_LINES,
 splitPaise,
 type BillTotals,
+type BillType,
 } from "./money";
 
 export interface PdfSettings {
@@ -35,6 +38,7 @@ export interface PdfSettings {
 }
 
 export interface PdfBill {
+  billType: BillType;
   invoiceNo: number;
   invoiceDate: string;
   challanNo: string;
@@ -93,6 +97,20 @@ const COL = {
   end: RIGHT,
 };
 const COL_EDGES = [COL.sr, COL.desc, COL.hsn, COL.qty, COL.rate, COL.rs, COL.ps, COL.end];
+
+// PARTS bills follow paper Bill 70 (a spreadsheet print): one AMOUNT
+// column instead of RS./PS., wider QTY/RATE columns. Sr 5%, Description
+// 37%, HSN 12%, QTY 16%, RATE 15%, AMOUNT 15% of the bill width.
+const COLP = {
+  sr: M,
+  desc: M + 27,
+  hsn: M + 227,
+  qty: M + 291,
+  rate: M + 378,
+  amt: M + 458,
+  end: RIGHT,
+};
+const COLP_EDGES = [COLP.sr, COLP.desc, COLP.hsn, COLP.qty, COLP.rate, COLP.amt, COLP.end];
 
 const TABLE_HEADER_H = 26;
 const ITEM_ROW_H = 19;
@@ -263,9 +281,19 @@ function drawContinuationHeader(p: PdfPage, settings: PdfSettings, bill: PdfBill
 }
 
 /** The goods table header row (repeated on every page). */
-function drawTableHeader(p: PdfPage, headerTop: number) {
+function drawTableHeader(p: PdfPage, headerTop: number, parts = false) {
   p.line(M, headerTop, RIGHT, headerTop, 0.9);
   p.line(M, headerTop + TABLE_HEADER_H, RIGHT, headerTop + TABLE_HEADER_H, 0.7);
+  if (parts) {
+    p.text("Sr. No.", COLP.sr + (COLP.desc - COLP.sr) / 2, headerTop + 8, { size: 10, bold: true, align: "center" });
+    p.text("Description of Goods", COLP.desc + 8, headerTop + 8, { size: 10.5, bold: true });
+    p.text("HSN Code", (COLP.hsn + COLP.qty) / 2, headerTop + 8, { size: 10, bold: true, align: "center" });
+    p.text("QTY. (Nos.)", (COLP.qty + COLP.rate) / 2, headerTop + 8, { size: 10, bold: true, align: "center" });
+    p.text("RATE", (COLP.rate + COLP.amt) / 2, headerTop + 8, { size: 10.5, bold: true, align: "center" });
+    p.text("AMOUNT", (COLP.amt + COLP.end) / 2, headerTop + 2, { size: 10, bold: true, align: "center" });
+    p.text("RS.", COLP.amt + 4, headerTop + 14, { size: 9.5, bold: true });
+    return;
+  }
   p.text("Sr.", COL.sr + (COL.desc - COL.sr) / 2, headerTop + 3, { size: 9, bold: true, align: "center" });
   p.text("No.", COL.sr + (COL.desc - COL.sr) / 2, headerTop + 14, { size: 9, bold: true, align: "center" });
   p.text("Description of Goods", (COL.desc + COL.hsn) / 2, headerTop + 8, { size: 10.5, bold: true, align: "center" });
@@ -311,6 +339,39 @@ function drawTotals(
     },
     { label: "GRAND TOTAL", pct: "", paise: totals.grandTotalPaise, bold: true },
   ];
+  if (bill.billType === "PARTS") {
+    // Bill 70 totals block: labels in the QTY+RATE span, amounts as
+    // plain sheet decimals in the single AMOUNT column, bank block
+    // beside the first two rows, no Rs-in-Words.
+    rows.forEach((row, i) => {
+      const ry = totalsTop + i * TOTAL_ROW_H;
+      p.line(COLP.qty, ry, RIGHT, ry, 0.7);
+      if (row.pct || row.paise !== null || row.label === "Forwarding Charges") {
+        const label = row.pct ? `${row.label} ${row.pct.replace(" %", "%")}` : row.label;
+        p.text(label, COLP.qty + 6, ry + 4, { size: 10.5, bold: true });
+      }
+      if (row.paise !== null) {
+        p.text(paiseToSheet(row.paise), RIGHT - 3, ry + 4, {
+          size: 10.5,
+          bold: row.bold,
+          align: "right",
+        });
+      } else if (row.label === "Forwarding Charges") {
+        p.text("-", RIGHT - 3, ry + 4, { size: 10.5, align: "right" });
+      }
+    });
+    const totalsBottomP = totalsTop + TOTALS_H;
+    [COLP.qty, COLP.amt].forEach((x) => p.line(x, totalsTop, x, totalsBottomP, 0.7));
+    PARTS_BANK_LINES.forEach((line, i) => {
+      p.text(line, M + 4, totalsTop + 3 + i * 11.5, { size: 8.5 });
+    });
+    [COLP.desc, COLP.hsn].forEach((x) =>
+      p.line(x, totalsTop, x, totalsTop + 2 * TOTAL_ROW_H, 0.7),
+    );
+    p.line(M, totalsTop + 2 * TOTAL_ROW_H, COLP.qty, totalsTop + 2 * TOTAL_ROW_H, 0.7);
+    p.line(M, totalsBottomP, RIGHT, totalsBottomP, 0.9);
+    return;
+  }
   rows.forEach((row, i) => {
     const ry = totalsTop + i * TOTAL_ROW_H;
     p.line(COL.qty, ry, RIGHT, ry, 0.7);
@@ -357,6 +418,7 @@ function drawFooter(
 
 export function buildBillPdf(settings: PdfSettings, bill: PdfBill, totals: BillTotals): Blob {
   const probe = new PdfPage();
+  const parts = bill.billType === "PARTS";
 
   // Measure the variable-height blocks first, so nothing is ever drawn
   // into space reserved for something else.
@@ -373,33 +435,58 @@ export function buildBillPdf(settings: PdfSettings, bill: PdfBill, totals: BillT
   const itemsTopFirst = M + 115 + blockH + TABLE_HEADER_H;
   const itemsTopCont = M + 40 + TABLE_HEADER_H;
 
-  const capacity = (itemsTop: number, regionBottom: number) =>
-    Math.max(0, Math.floor((regionBottom - itemsTop - 12) / ITEM_ROW_H));
-  const capFirstFull = capacity(itemsTopFirst, BOTTOM);
-  const capFirstLast = capacity(itemsTopFirst, totalsTop);
-  const capContFull = capacity(itemsTopCont, BOTTOM);
-  const capContLast = capacity(itemsTopCont, totalsTop);
+  // Row heights: a packing size label is always one line (the classic
+  // ITEM_ROW_H, unchanged), but a long PARTS description wraps inside
+  // the Description column and its row grows to fit every wrapped line.
+  const descLines = totals.lines.map((line) =>
+    probe.wrap(
+      itemLabel(line.item),
+      (parts ? COLP.hsn - COLP.desc : COL.hsn - COL.desc) - 14,
+      10.5,
+    ),
+  );
+  const rowHeights = descLines.map((ls) =>
+    ls.length <= 1 ? ITEM_ROW_H : ls.length * 12.5 + 7,
+  );
+  const heightOf = (from: number, count: number) =>
+    rowHeights.slice(from, from + count).reduce((sum, h) => sum + h, 0);
 
-  // Split the item lines into pages. A page that carries the totals has a
-  // smaller capacity; if the leftover lines would not fit beside the
-  // totals, one line moves to the totals page instead of overflowing.
+  const capFirstFull = BOTTOM - itemsTopFirst - 12;
+  const capFirstLast = totalsTop - itemsTopFirst - 12;
+  const capContFull = BOTTOM - itemsTopCont - 12;
+  const capContLast = totalsTop - itemsTopCont - 12;
+
+  // Split the item lines into pages by height. A page that carries the
+  // totals has a smaller capacity; if the leftover lines would not fit
+  // beside the totals, lines move to the totals page instead of
+  // overflowing.
   const counts: number[] = [];
   const totalLines = totals.lines.length;
   if (totalLines === 0) {
     counts.push(0);
   } else {
-    let remaining = totalLines;
+    let idx = 0;
     let first = true;
-    while (remaining > 0) {
+    while (idx < totalLines) {
       const capFull = first ? capFirstFull : capContFull;
       const capLast = first ? capFirstLast : capContLast;
-      if (remaining <= capLast) {
+      const remaining = totalLines - idx;
+      if (heightOf(idx, remaining) <= capLast) {
         counts.push(remaining);
-        remaining = 0;
+        idx = totalLines;
       } else {
-        const take = Math.max(1, Math.min(capFull, remaining - 1));
+        let take = 0;
+        let h = 0;
+        while (
+          take < remaining - 1 &&
+          h + (rowHeights[idx + take] ?? ITEM_ROW_H) <= capFull
+        ) {
+          h += rowHeights[idx + take] ?? ITEM_ROW_H;
+          take++;
+        }
+        if (take === 0) take = 1;
         counts.push(take);
-        remaining -= take;
+        idx += take;
       }
       first = false;
     }
@@ -422,26 +509,47 @@ export function buildBillPdf(settings: PdfSettings, bill: PdfBill, totals: BillT
     const itemsTop = headerTop + TABLE_HEADER_H;
     const regionBottom = isLast ? totalsTop : BOTTOM;
 
-    drawTableHeader(p, headerTop);
-    COL_EDGES.forEach((x) => p.line(x, headerTop, x, regionBottom, 0.7));
+    drawTableHeader(p, headerTop, parts);
+    (parts ? COLP_EDGES : COL_EDGES).forEach((x) => p.line(x, headerTop, x, regionBottom, 0.7));
 
+    let rowY = itemsTop;
     for (let j = 0; j < count; j++) {
       const line = totals.lines[startIndex + j];
       if (!line) break;
-      const ry = itemsTop + 6 + j * ITEM_ROW_H;
+      const ry = rowY + 6;
       const sr = startIndex + j + 1;
-      p.text(String(sr), COL.sr + (COL.desc - COL.sr) / 2, ry, { size: 10.5, align: "center" });
-      p.text(sizeLabel(line.item), COL.desc + 8, ry, { size: 10.5 });
-      p.text(line.item.hsn, (COL.hsn + COL.qty) / 2, ry, { size: 10.5, align: "center" });
-      p.text(String(line.item.qty), COL.rate - 4, ry, { size: 10.5, align: "right" });
-      const rate = splitPaise(line.item.ratePaise);
-      p.text(
-        rate.ps > 0 ? `${rate.rs}.${String(rate.ps).padStart(2, "0")}` : String(rate.rs),
-        COL.rs - 4,
-        ry,
-        { size: 10.5, align: "right" },
-      );
-      rsPs(p, line.amountPaise, ry);
+      const lines = descLines[startIndex + j] ?? [];
+      const rowH = rowHeights[startIndex + j] ?? ITEM_ROW_H;
+      if (parts) {
+        // Bill 70 sheet style: Sr. and HSN sit on the description's
+        // last line, numbers on its first line, a rule under the row.
+        const lastY = ry + (lines.length - 1) * 12.5;
+        p.text(String(sr), COLP.desc - 4, lastY, { size: 10.5, align: "right" });
+        lines.forEach((dl, li) => {
+          p.text(dl, COLP.desc + 8, ry + li * 12.5, { size: 10.5 });
+        });
+        p.text(line.item.hsn, (COLP.hsn + COLP.qty) / 2, lastY, { size: 10.5, align: "center" });
+        p.text(String(line.item.qty), COLP.rate - 4, ry, { size: 10.5, align: "right" });
+        p.text(paiseToSheet(line.item.ratePaise), COLP.amt - 4, ry, { size: 10.5, align: "right" });
+        p.text(paiseToSheet(line.amountPaise), COLP.end - 3, ry, { size: 10.5, align: "right" });
+        if (rowY + rowH < regionBottom) p.line(M, rowY + rowH, RIGHT, rowY + rowH, 0.5);
+      } else {
+        p.text(String(sr), COL.sr + (COL.desc - COL.sr) / 2, ry, { size: 10.5, align: "center" });
+        lines.forEach((dl, li) => {
+          p.text(dl, COL.desc + 8, ry + li * 12.5, { size: 10.5 });
+        });
+        p.text(line.item.hsn, (COL.hsn + COL.qty) / 2, ry, { size: 10.5, align: "center" });
+        p.text(String(line.item.qty), COL.rate - 4, ry, { size: 10.5, align: "right" });
+        const rate = splitPaise(line.item.ratePaise);
+        p.text(
+          rate.ps > 0 ? `${rate.rs}.${String(rate.ps).padStart(2, "0")}` : String(rate.rs),
+          COL.rs - 4,
+          ry,
+          { size: 10.5, align: "right" },
+        );
+        rsPs(p, line.amountPaise, ry);
+      }
+      rowY += rowH;
     }
     startIndex += count;
 
